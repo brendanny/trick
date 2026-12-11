@@ -1,5 +1,9 @@
 #include "trick/MemoryManager.hh"
+
+#include "StateRegistry.hh"
+
 #include "trick/bitfield_proto.h"
+
 #include <sstream>
 
 void Trick::MemoryManager::clear_rvalue( void* base_address, ATTRIBUTES* attr, int curr_dim, int offset) {
@@ -249,50 +253,46 @@ void Trick::MemoryManager::clear_var_critical_section( void* address) {
 
 // MEMBER FUNCTION
 void Trick::MemoryManager::clear_var( void* address) {
-    pthread_mutex_lock(&mm_mutex);
+    auto guard = registry->lock();
     clear_var_critical_section(address);
-    pthread_mutex_unlock(&mm_mutex);
 }
 
 // MEMBER FUNCTION
-void Trick::MemoryManager::clear_var( const char* name) {
-
-    VARIABLE_MAP::iterator pos;
+void Trick::MemoryManager::clear_var(const char* name)
+{
     ALLOC_INFO *alloc_info;
 
-    pthread_mutex_lock(&mm_mutex);
-    pos = variable_map.find( name);
-
-    if (pos != variable_map.end()) {
-        alloc_info = pos->second;
+    auto guard = registry->lock();
+    alloc_info = registry->named(name);
+    if (alloc_info)
+    {
         clear_var_critical_section( alloc_info->start);
-    } else {
+    }
+    else
+    {
         std::stringstream message;
         message << "Can't clear variable \"" << name
                 << "\" because it doesn't exist.";
         emitError(message.str());
     }
-    pthread_mutex_unlock(&mm_mutex);
 }
 
 // MEMBER FUNCTION
 void Trick::MemoryManager::clear_all_vars() {
-
-    ALLOC_INFO_MAP::iterator pos;
+    ALLOC_INFO_MAP_ITER pos;
     ALLOC_INFO* alloc_info;
 
-    pthread_mutex_lock(&mm_mutex);
-    for (pos=alloc_info_map.begin() ; pos!=alloc_info_map.end() ; pos++ ) {
+    auto guard = registry->lock();
+    for (pos = registry->addresses().begin(); pos != registry->addresses().end(); pos++)
+    {
         alloc_info = pos->second;
         clear_var_critical_section( alloc_info->start);
     }
-    pthread_mutex_unlock(&mm_mutex);
 }
 
 // MEMBER FUNCTION
 void Trick::MemoryManager::reset_memory() {
-
-    ALLOC_INFO_MAP::iterator pos;
+    ALLOC_INFO_MAP_ITER pos;
     ALLOC_INFO* alloc_info;
     std::vector<void*> deletion_list;
     int ii, n_addrs;
@@ -302,15 +302,16 @@ void Trick::MemoryManager::reset_memory() {
     resetting_memory = true;
     deleted_addr_list.clear();
 
-    pthread_mutex_lock(&mm_mutex);
-    for (pos=alloc_info_map.begin() ; pos!=alloc_info_map.end() ; pos++ ) {
+    auto guard = registry->lock();
+    for (pos = registry->addresses().begin(); pos != registry->addresses().end(); pos++)
+    {
         alloc_info = pos->second;
 
         if (alloc_info->stcl == TRICK_LOCAL) {
-            deletion_list.push_back( alloc_info->start);
+            deletion_list.push_back(pos->first);
         }
     }
-    pthread_mutex_unlock(&mm_mutex);
+    guard.unlock();
 
     n_addrs = deletion_list.size();
     for (ii = 0 ; ii < n_addrs ; ii ++) {
@@ -320,6 +321,5 @@ void Trick::MemoryManager::reset_memory() {
     resetting_memory = false;
     deleted_addr_list.clear();
 
-    // reset counter to 100mil.  This (hopefully) ensures all alloc'ed ids are after external variables.
-    alloc_info_map_counter = 100000000 ;
+    registry->reset_local_ids();
 }

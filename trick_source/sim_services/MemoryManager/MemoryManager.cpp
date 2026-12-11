@@ -1,5 +1,7 @@
 #include "trick/MemoryManager.hh"
 
+#include "StateRegistry.hh"
+
 #include "trick/ClassicCheckPointAgent.hh"
 
 #include <dlfcn.h>
@@ -14,6 +16,7 @@ bool Trick::MemoryManager::restore_stls_default = true;
 
 // CONSTRUCTOR
 Trick::MemoryManager::MemoryManager()
+    : registry(new StateRegistry)
 {
 
 
@@ -34,11 +37,6 @@ Trick::MemoryManager::MemoryManager()
     checkpoint_write_pid                = -1;
     checkpoint_write_shared             = nullptr;
 
-    // start counter at 100mil.  This (hopefully) ensures all alloc'ed ids are after external variables.
-    alloc_info_map_counter = 100000000 ;
-    // start counter at 0.  This forces extern vars to appear in front of actual allocations in checkpoint.
-    extern_alloc_info_map_counter = 0 ;
-    pthread_mutex_init(&mm_mutex, NULL);
     pthread_mutex_init(&checkpoint_write_mutex, nullptr);
 
     defaultCheckPointAgent = new ClassicCheckPointAgent( this);
@@ -81,10 +79,8 @@ Trick::MemoryManager::MemoryManager()
     return ;
 }
 
-Trick::MemoryManager::~MemoryManager() {
-
-    ALLOC_INFO_MAP::iterator ait ;
-
+Trick::MemoryManager::~MemoryManager()
+{
     // Let a forked checkpoint writer finish and collect it before tearing down. No other
     // thread may still be using the MemoryManager (e.g. waiting on that writer) at this point.
     wait_for_checkpoint_write();
@@ -101,20 +97,23 @@ Trick::MemoryManager::~MemoryManager() {
         checkpoint_write_shared = nullptr;
     }
 
-    for ( ait = alloc_info_map.begin() ; ait != alloc_info_map.end() ; ++ait ) {
-        ALLOC_INFO * ai_ptr = (*ait).second ;
-        if (ai_ptr->stcl == TRICK_LOCAL) {
-            if ( ai_ptr->alloc_type == TRICK_ALLOC_MALLOC ) {
-                free((char *)ai_ptr->start - ai_ptr->sentinel_bytes) ;
-            } else if ( ai_ptr->alloc_type == TRICK_ALLOC_NEW ) {
-                io_src_delete_class( ai_ptr );
+    // Remove each binding before any user delete operator can re-enter the manager.
+    while (!registry->addresses().empty())
+    {
+        auto allocation = registry->detach(registry->addresses().begin()->first);
+        if (allocation->stcl == TRICK_LOCAL)
+        {
+            if (allocation->alloc_type == TRICK_ALLOC_MALLOC)
+            {
+                free(static_cast<char*>(allocation->start) - allocation->sentinel_bytes);
+            }
+            else if (allocation->alloc_type == TRICK_ALLOC_NEW)
+            {
+                io_src_delete_class(allocation.get());
             }
         }
-        if (ai_ptr->name) { free(ai_ptr->name); }
-        if (ai_ptr->user_type_name) { free(ai_ptr->user_type_name); }
-        free(ai_ptr) ;
     }
-    alloc_info_map.clear() ;
+    trick_MM = nullptr;
 
     pthread_mutex_destroy(&checkpoint_write_mutex);
 }

@@ -30,6 +30,7 @@ void PrintFileContents10::printIOHeader(std::ostream & ostream , std::string hea
              << " */\n"
              << "\n"
              << "#define TRICK_IN_IOSRC\n"
+             << "#include <new>\n"
              << "#include <stdlib.h>\n"
              << "#include \"trick/MemoryManager.hh\"\n"
              << "#include \"trick/attributes.h\"\n"
@@ -38,7 +39,7 @@ void PrintFileContents10::printIOHeader(std::ostream & ostream , std::string hea
              << "#include \"trick/UnitsMap.hh\"\n"
              << "#include \"trick/checkpoint_stl.hh\"\n"
              << "#include \"" << header_file_name << "\"\n"
-             << "\n" ;
+             << "\n";
 }
 
 /** Prints enumeration attributes */
@@ -339,7 +340,9 @@ void PrintFileContents10::print_io_src_allocate( std::ostream & ostream , ClassV
         ostream << "    " << name << "* temp = (" << name << "*)calloc(num, sizeof(" << name << "));\n" ;
         if ( ! cv->isPOD() ) {
             ostream << "    for (int ii = 0; ii < num; ++ii) {\n" ;
-            ostream << "        new(&temp[ii]) " << name << "();\n    }\n" ;
+            // The kernel registers this allocation once. Calling a class placement operator
+            // (e.g. TRICK_MM_INTERFACE) would also register the individual elements.
+            ostream << "        ::new (static_cast<void*>(&temp[ii])) " << name << "();\n    }\n";
         }
         ostream << "    return (void*)temp;\n" << "}\n\n" ;
     }

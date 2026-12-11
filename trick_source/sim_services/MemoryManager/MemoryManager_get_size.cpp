@@ -9,9 +9,12 @@
    PROGRAMMERS: ( (Alex Lin) (NASA) (3/17/03) )
  */
 
+#include "trick/MemoryManager.hh"
+
+#include "StateRegistry.hh"
+
 #include <stdio.h>
 #include <stdlib.h>
-#include "trick/MemoryManager.hh"
 
 /* This routine only returns the size if ptr points to the beginning of the allocation area */
 int Trick::MemoryManager::get_size(void *addr) {
@@ -19,13 +22,11 @@ int Trick::MemoryManager::get_size(void *addr) {
     ALLOC_INFO *node;
     int size = 0;
 
-    pthread_mutex_lock(&mm_mutex);
+    auto guard = registry->lock();
     node = get_alloc_info_at(addr);
     if (node != NULL) {
         size = node->num;
     }
-    pthread_mutex_unlock(&mm_mutex);
-
     return (size);
 }
 
@@ -35,13 +36,11 @@ int Trick::MemoryManager::get_truncated_size(void *addr) {
     ALLOC_INFO *node;
     int size = 0;
 
-    pthread_mutex_lock(&mm_mutex);
+    auto guard = registry->lock();
     node = get_alloc_info_of(addr);
     if (node != NULL) {
         size = ((int) node->num - (((long) addr - (long) node->start) / node->size));
     }
-    pthread_mutex_unlock(&mm_mutex);
-
     return (size);
 }
 

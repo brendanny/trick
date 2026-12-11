@@ -1,5 +1,8 @@
-#include <iostream>
 #include "trick/MemoryManager.hh"
+
+#include "StateRegistry.hh"
+
+#include <iostream>
 
 void Trick::MemoryManager::write_JSON_alloc_info(std::ostream& s, ALLOC_INFO *alloc_info) {
     s << "{\n";
@@ -39,20 +42,21 @@ void Trick::MemoryManager::write_JSON_alloc_info(std::ostream& s, ALLOC_INFO *al
 
 
 void Trick::MemoryManager::write_JSON_alloc_list(std::ostream& s, int chunk_start, int chunk_size) {
-
-    ALLOC_INFO_MAP::iterator pos;
+    ALLOC_INFO_MAP_ITER pos;
     ALLOC_INFO* alloc_info;
 
-    int size = alloc_info_map.size();
+    // Like the legacy iterator API, serialization requires a stable registry.
+    int size = registry->addresses().size();
     s << "{\n";
     s << "\"alloc_total\":" << size << ",\n";
     s << "\"chunk_size\":" << chunk_size << ",\n";
     s << "\"chunk_start\":" << chunk_start << ",\n";
     s << "\"alloc_list\":[\n";
-    pos = alloc_info_map.begin();
+    pos = registry->addresses().begin();
     std::advance(pos, chunk_start);
 
-    for (int count = 0; count < chunk_size && pos!=alloc_info_map.end() ; pos++, count++) {
+    for (int count = 0; count < chunk_size && pos != registry->addresses().end(); pos++, count++)
+    {
         alloc_info = pos->second;
         if (count != 0) {
             s << ",\n";

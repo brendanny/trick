@@ -1,11 +1,14 @@
 #include "trick/MemoryManager.hh"
 
+#include "StateRegistry.hh"
+
 // MEMBER FUNCTION:
 void Trick::MemoryManager::add_checkpoint_alloc_dependency(const char *name) {
-    VARIABLE_MAP_ITER it = variable_map.find(name) ;
-    if ( it != variable_map.end() ) {
-        dependencies.push_back(it->second) ;
-        stl_dependencies.push_back(it->second) ;
+    auto guard = registry->lock();
+    if (auto* allocation = registry->named(name))
+    {
+        dependencies.push_back(allocation);
+        stl_dependencies.push_back(allocation);
     }
 }
 

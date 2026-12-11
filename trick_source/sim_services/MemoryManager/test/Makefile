@@ -30,6 +30,7 @@ TRICK_EXEC_LINK_LIBS += -L${GTEST_HOME}/lib64 -L${GTEST_HOME}/lib -lgtest -lgtes
 # All tests produced by this Makefile. Add new tests you create to this list.
 # ==================================================================================
 TESTS = MM_creation_unittest \
+        MM_registry_unittest \
         MM_declare_var_unittest \
         MM_declare_var_2_unittest \
         MM_declare_extern_var_unittest \

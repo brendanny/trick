@@ -188,6 +188,14 @@ MonteCarloSimObject trick_mc ;
 #endif
 
 #ifndef TRICK_NO_MEMORY_MANAGER
+%header{
+##ifdef SWIG
+// Python can call the manager but cannot replace a run's registry.
+%immutable trick_mm;
+%immutable MemoryManagerSimObject::mm;
+##endif
+%}
+
 /* Memory Manager Wrapper  */
 class MemoryManagerSimObject : public Trick::SimObject {
 

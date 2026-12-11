@@ -189,4 +189,16 @@ TEST_F(MM_delete_var_unittest, externByName) {
     EXPECT_EQ(0, exists);
 }
 
-
+TEST_F(MM_delete_var_unittest, CXX_object_array_registers_only_the_owned_root)
+{
+    auto* elements = static_cast<TrackedElement*>(memmgr->declare_var("TrackedElement elements[2]"));
+    ASSERT_NE(nullptr, elements);
+    EXPECT_EQ(17, elements[1].value);
+    auto* root = memmgr->get_alloc_info_at(elements);
+    ASSERT_NE(nullptr, root);
+    EXPECT_EQ(TRICK_LOCAL, root->stcl);
+    EXPECT_EQ(nullptr, memmgr->get_alloc_info_at(elements + 1));
+    EXPECT_EQ(root, memmgr->get_alloc_info_of(elements + 1));
+    EXPECT_EQ(0, memmgr->delete_var("elements"));
+    EXPECT_EQ(memmgr->alloc_info_map_begin(), memmgr->alloc_info_map_end());
+}

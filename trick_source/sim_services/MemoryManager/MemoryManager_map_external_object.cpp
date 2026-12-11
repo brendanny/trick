@@ -1,9 +1,12 @@
+#include "trick/MemoryManager.hh"
+
+#include "StateRegistry.hh"
+
+#include "trick/ADefParseContext.hh"
+
 #include <sstream>
 #include <stdlib.h>
 #include <string.h>
-
-#include "trick/MemoryManager.hh"
-#include "trick/ADefParseContext.hh"
 
 /**
  @par Description:
@@ -22,11 +25,8 @@ void* Trick::MemoryManager::
 
     int ii;
     int size;
-    char* allocation_name;
     int n_elems;
     ATTRIBUTES* sub_attr;
-    ALLOC_INFO *new_alloc;
-    VARIABLE_MAP::iterator variable_pos;
 
     /** @par Design Details:
      This function is implemented using the following algorithm:
@@ -39,22 +39,11 @@ void* Trick::MemoryManager::
     }
 
     /** @li Determine whether the given variable name is already in use. */
-    if (var_name != "") {
-        pthread_mutex_lock(&mm_mutex);
-        variable_pos = variable_map.find( var_name);
-        if (variable_pos != variable_map.end()) {
-            std::stringstream message;
-            message << "Variable \""<< var_name <<"\" already declared.";
-            emitError(message.str());
-            pthread_mutex_unlock(&mm_mutex);
-            return ((void*)NULL);
-        }
-        pthread_mutex_unlock(&mm_mutex);
-        allocation_name = strdup( var_name.c_str());
-    } else {
-        allocation_name = NULL;
+    if (!var_name.empty() && var_exists(var_name))
+    {
+        emitError("Variable \"" + var_name + "\" already declared.");
+        return nullptr;
     }
-
 
     /** @li Calculate the number of elements in this external variable. This is
             the product of the sizes of the constrained dimensions. */
@@ -81,14 +70,21 @@ void* Trick::MemoryManager::
         return ((void*)NULL);
     }
 
-    /** @li Allocate and populate an ALLOC_INFO record for the external allocation
+    const bool has_type_name = type == TRICK_STRUCTURED || type == TRICK_ENUMERATED || type == TRICK_OPAQUE_TYPE;
+    auto record              = StateRegistry::make_record(var_name, has_type_name ? user_type_name.c_str() : nullptr);
+    if (!record)
+    {
+        emitError("Out of memory.");
+        return nullptr;
+    }
+    auto* new_alloc = record.get();
+
+    /** @li Populate the ALLOC_INFO record for the external allocation
         (the thingy pointed to by @b address).
      */
-    if ((new_alloc = (ALLOC_INFO*)calloc(1, sizeof(ALLOC_INFO))) != NULL) {
-
+    {
         new_alloc->start = (void *) address;
-        new_alloc->end = ((char*)new_alloc->start) + (n_elems * size) - 1;
-        new_alloc->name = allocation_name;
+        new_alloc->end        = ((char*)new_alloc->start) + (n_elems * size) - 1;
         new_alloc->stcl = TRICK_EXTERN;
         new_alloc->alloc_type = TRICK_ALLOC_OTHER;
         new_alloc->size = size;
@@ -98,12 +94,6 @@ void* Trick::MemoryManager::
             new_alloc->language = Language_C ;
         }
         new_alloc->type = type;
-
-        if ((type == TRICK_STRUCTURED) || (type == TRICK_ENUMERATED) || (type == TRICK_OPAQUE_TYPE)) {
-            new_alloc->user_type_name = strdup( user_type_name.c_str());
-        } else {
-            new_alloc->user_type_name = NULL ;
-        }
 
         new_alloc->attr = sub_attr;
         new_alloc->num = n_elems;
@@ -118,20 +108,11 @@ void* Trick::MemoryManager::
             new_alloc->num_index ++ ;
         }
 
-        new_alloc->id = extern_alloc_info_map_counter++ ;
-
-        /** @li Insert the <address, ALLOC_INFO> key-value pair into the alloc_info_map.*/
-        pthread_mutex_lock(&mm_mutex);
-        alloc_info_map[address] = new_alloc;
-
-        /** @li Insert the <variable-name, ALLOC_INFO> key-value pair into the variable map. */
-        if (new_alloc->name) {
-            variable_map[new_alloc->name] = new_alloc;
+        if (!registry->bind(address, record))
+        {
+            emitError("Could not register allocation. Check for a duplicate name or base address.");
+            return nullptr;
         }
-        pthread_mutex_unlock(&mm_mutex);
-    } else {
-        emitError("Out of memory.") ;
-        return ((void*)NULL);
     }
 
     if (debug_level) {

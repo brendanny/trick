@@ -1,11 +1,14 @@
+#include "trick/MemoryManager.hh"
+
+#include "StateRegistry.hh"
+
+#include "trick/ClassicCheckPointAgent.hh"
+
+#include <fstream>
+#include <sstream>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sstream>
-#include <fstream>
-
-#include "trick/MemoryManager.hh"
-#include "trick/ClassicCheckPointAgent.hh"
 
 int Trick::MemoryManager::set_restore_stls_default (bool on_off) {
     restore_stls_default = on_off;
@@ -13,8 +16,7 @@ int Trick::MemoryManager::set_restore_stls_default (bool on_off) {
 }
 
 int Trick::MemoryManager::read_checkpoint( std::istream *is, bool do_restore_stl) {
-
-    ALLOC_INFO_MAP::iterator pos;
+    ALLOC_INFO_MAP_ITER pos;
     ALLOC_INFO* alloc_info;
 
     if (debug_level) {
@@ -29,16 +31,17 @@ int Trick::MemoryManager::read_checkpoint( std::istream *is, bool do_restore_stl
 
     // Search for stls and restore them
     if(do_restore_stl) {
-        for ( pos=alloc_info_map.begin() ; pos!=alloc_info_map.end() ; pos++ ) {
+        for (pos = registry->addresses().begin(); pos != registry->addresses().end(); pos++)
+        {
             restore_stls(pos->second) ;
         }
     }
 
     // Go through all of the allocations that have been created looking
     // for those whose names start with the temporary-variable prefix and:
-    pthread_mutex_lock(&mm_mutex);
-    for ( pos=alloc_info_map.begin() ; pos!=alloc_info_map.end() ; pos++ ) {
-
+    auto guard = registry->lock();
+    for (pos = registry->addresses().begin(); pos != registry->addresses().end(); pos++)
+    {
         alloc_info = pos->second;
 
 
@@ -47,20 +50,11 @@ int Trick::MemoryManager::read_checkpoint( std::istream *is, bool do_restore_stl
             // If the temporary-variable prefix occurs at the beginning of the name ...
             if ( (alloc_info->name !=NULL) &&
                  ((strstr( alloc_info->name, local_anon_var_prefix)) == alloc_info->name )) {
-
-                std::string name = alloc_info->name;
-
-                // 1) Unregister the associated variable.
-                variable_map.erase( name);
-
-                // 2) free the name
-                free( alloc_info->name);
-                alloc_info->name = NULL;
-
+                registry->unname_locked(*alloc_info);
             }
         }
     }
-    pthread_mutex_unlock(&mm_mutex);
+    registry->invalidate_locked();
     return(0);
 }
 

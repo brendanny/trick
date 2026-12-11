@@ -1,11 +1,14 @@
-#include <stdlib.h>
-#include <iostream>
-
-#include <sstream>
-#include <dlfcn.h>
-#include <string.h>
 #include "trick/MemoryManager.hh"
+
+#include "StateRegistry.hh"
+
 #include "trick/ADefParseContext.hh"
+
+#include <dlfcn.h>
+#include <iostream>
+#include <sstream>
+#include <stdlib.h>
+#include <string.h>
 
 /**
  @page examples_declare_var Examples of declare_var
@@ -43,14 +46,10 @@ void* Trick::MemoryManager::declare_var( TRICK_TYPE type,
                                         int n_cdims,
                                         int *cdims) {
     int size;
-    char* allocation_name;
     int n_elems;
     Language language;
-    TRICK_ALLOC_TYPE allocation_type;
     void* address;
     ATTRIBUTES* sub_attr;
-    ALLOC_INFO *new_alloc;
-    VARIABLE_MAP::iterator variable_pos;
 
     if (debug_level > 1) {
         std::cout << __FUNCTION__ << ": Parameters: " << std::endl;
@@ -66,20 +65,10 @@ void* Trick::MemoryManager::declare_var( TRICK_TYPE type,
      */
 
     /** @li If this is a named allocation then determine whether the given variable name is already in use. */
-    if (var_name != "") {
-        pthread_mutex_lock(&mm_mutex);
-        variable_pos = variable_map.find( var_name);
-        if (variable_pos != variable_map.end()) {
-            std::stringstream message;
-            message << "Variable \""<< var_name <<"\" already declared.\n";
-            emitError(message.str());
-            pthread_mutex_unlock(&mm_mutex);
-            return ((void*)NULL);
-        }
-        pthread_mutex_unlock(&mm_mutex);
-        allocation_name = strdup( var_name.c_str());
-    } else {
-        allocation_name = NULL;
+    if (!var_name.empty() && var_exists(var_name))
+    {
+        emitError("Variable \"" + var_name + "\" already declared.");
+        return nullptr;
     }
 
     /** @li Calculate the number of elements to be allocated. The number of elements is
@@ -112,6 +101,15 @@ void* Trick::MemoryManager::declare_var( TRICK_TYPE type,
         return ((void*)NULL);
     }
 
+    const bool has_type_name = type == TRICK_STRUCTURED || type == TRICK_ENUMERATED;
+    auto record              = StateRegistry::make_record(var_name, has_type_name ? user_type_name.c_str() : nullptr);
+    if (!record)
+    {
+        emitError("Out of memory.");
+        return nullptr;
+    }
+    auto* new_alloc = record.get();
+
     /** @li Allocate memory for the variable. */
     if ( (type == TRICK_STRUCTURED) &&
          (sub_attr->language == Language_CPP) &&
@@ -127,9 +125,6 @@ void* Trick::MemoryManager::declare_var( TRICK_TYPE type,
             return ((void*)NULL);
         }
         language = Language_CPP;
-        /* io_src_allocate_class allocates objects using calloc (only).  */
-        allocation_type = TRICK_ALLOC_MALLOC;
-
     } else if ((type == TRICK_STRING) && (n_stars == 0 ) ) {
 
         std::string *s = (std::string*)calloc(n_elems, sizeof(std::string));
@@ -162,23 +157,15 @@ void* Trick::MemoryManager::declare_var( TRICK_TYPE type,
         language = Language_C;
     }
 
-    /** @li Allocate and populate an ALLOC_INFO record for the allocation. */
-    if ((new_alloc = (ALLOC_INFO*)calloc(1, sizeof(ALLOC_INFO))) != NULL) {
-
+    /** @li Populate the ALLOC_INFO record for the allocation. */
+    {
         new_alloc->start = address;
-        new_alloc->end = ( (char*)new_alloc->start) + (n_elems * size) - 1;
-        new_alloc->name = allocation_name;
+        new_alloc->end        = ((char*)new_alloc->start) + (n_elems * size) - 1;
         new_alloc->stcl = TRICK_LOCAL;
         new_alloc->size = size;
         new_alloc->language = language;
         new_alloc->type = type;
-        new_alloc->alloc_type = allocation_type;
-
-        if ((type == TRICK_STRUCTURED) || (type == TRICK_ENUMERATED)) {
-            new_alloc->user_type_name = strdup( user_type_name.c_str());
-        } else {
-            new_alloc->user_type_name = NULL ;
-        }
+        new_alloc->alloc_type = TRICK_ALLOC_MALLOC;
 
         new_alloc->attr = sub_attr;
         new_alloc->num = n_elems;
@@ -193,21 +180,12 @@ void* Trick::MemoryManager::declare_var( TRICK_TYPE type,
             new_alloc->num_index ++ ;
         }
 
-        new_alloc->id = alloc_info_map_counter++ ;
-
-        /** @li Insert the <address, ALLOC_INFO> key-value pair into the alloc_info_map.*/
-        pthread_mutex_lock(&mm_mutex);
-        alloc_info_map[address] = new_alloc;
-
-        /** @li If this is a named allocation: then insert the <variable-name, ALLOC_INFO>
-            key-value pair into the variable map.*/
-        if (new_alloc->name) {
-            variable_map[new_alloc->name] = new_alloc;
+        if (!registry->bind(address, record))
+        {
+            release_allocation(new_alloc);
+            emitError("Could not register allocation. Check for a duplicate name or base address.");
+            return nullptr;
         }
-        pthread_mutex_unlock(&mm_mutex);
-    } else {
-        emitError("Out of memory.\n") ;
-        return ((void*)NULL);
     }
 
     /** @li If debug is enabled, show what happened.*/
@@ -326,7 +304,6 @@ void* Trick::MemoryManager::declare_operatornew_var( std::string user_type_name,
     void* address;
     int aligned;
     ATTRIBUTES* sub_attr;
-    ALLOC_INFO *new_alloc;
 
     if (debug_level > 1) {
         std::cout << __FUNCTION__ << ": Parameters: " << std::endl;
@@ -345,6 +322,14 @@ void* Trick::MemoryManager::declare_operatornew_var( std::string user_type_name,
         return ((void*)NULL);
     }
 
+    auto record = StateRegistry::make_record(alloc_name, user_type_name.c_str());
+    if (!record)
+    {
+        emitError("Out of memory.");
+        return nullptr;
+    }
+    auto* new_alloc = record.get();
+
     if ( (address = calloc( 1, alloc_size ) ) == NULL) {
         emitError("Out of memory.") ;
         return ((void*)NULL);
@@ -352,23 +337,15 @@ void* Trick::MemoryManager::declare_operatornew_var( std::string user_type_name,
 
     aligned = alloc_size % element_size ;
 
-    /** @li Allocate and populate an ALLOC_INFO record for the allocation. */
-    if ((new_alloc = (ALLOC_INFO*)calloc(1, sizeof(ALLOC_INFO))) != NULL) {
-
+    /** @li Populate the ALLOC_INFO record for the allocation. */
+    {
         new_alloc->start = (char *)address + aligned ;
-        new_alloc->end = ( (char*)new_alloc->start) + alloc_size - 1 - aligned ;
-        if (alloc_name != "") {
-            new_alloc->name = strdup(alloc_name.c_str());
-        } else {
-            new_alloc->name = NULL;
-        }
+        new_alloc->end            = ((char*)new_alloc->start) + alloc_size - 1 - aligned;
         new_alloc->stcl = TRICK_LOCAL;
         new_alloc->size = element_size ;
         new_alloc->sentinel_bytes = aligned ;
         new_alloc->language = Language_CPP ;
         new_alloc->type = TRICK_STRUCTURED ;
-
-        new_alloc->user_type_name = strdup( user_type_name.c_str());
 
         new_alloc->attr = sub_attr;
         new_alloc->num = alloc_size / element_size ;
@@ -376,20 +353,12 @@ void* Trick::MemoryManager::declare_operatornew_var( std::string user_type_name,
         new_alloc->num_index = 1;
         new_alloc->index[0] = new_alloc->num ;
 
-        new_alloc->id = alloc_info_map_counter++ ;
-
-        /** @li Insert the <address, ALLOC_INFO> key-value pair into the alloc_info_map.*/
-        pthread_mutex_lock(&mm_mutex);
-        alloc_info_map[address] = new_alloc;
-        /** @li If this is a named allocation: then insert the <variable-name, ALLOC_INFO>
-            key-value pair into the variable map.*/
-        if (new_alloc->name) {
-            variable_map[new_alloc->name] = new_alloc;
+        if (!registry->bind(address, record))
+        {
+            free(address); // operator new has not constructed the elements yet.
+            emitError("Could not register allocation. Check for a duplicate name or base address.");
+            return nullptr;
         }
-        pthread_mutex_unlock(&mm_mutex);
-    } else {
-        emitError("Out of memory.") ;
-        return ((void*)NULL);
     }
 
     /** @li If debug is enabled, show what happened.*/

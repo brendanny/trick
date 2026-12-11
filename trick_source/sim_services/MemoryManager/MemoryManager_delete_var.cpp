@@ -1,10 +1,12 @@
-#include <stdlib.h>
-#include <iostream>
+#include "trick/MemoryManager.hh"
 
-#include <sstream>
+#include "StateRegistry.hh"
+
 #include <algorithm>
 #include <dlfcn.h>
-#include "trick/MemoryManager.hh"
+#include <iostream>
+#include <sstream>
+#include <stdlib.h>
 
 // MEMBER FUNCTION
 int Trick::MemoryManager::delete_var(void* address ) {
@@ -18,64 +20,13 @@ int Trick::MemoryManager::delete_var(void* address ) {
         return 1;
     }
 
-    // Find the allocation record for this address.
-    ALLOC_INFO * alloc_info = get_alloc_info_at( address);
-
-    if ((alloc_info != NULL)) {
-        /*
-           Remove the allocation from the map first so we don't have trouble
-           if io_src_destruct_class or io_src_delete_class calls delete_var recursively.
-         */
-        // BEGIN PROTECTION of the alloc_info_map.
-        pthread_mutex_lock(&mm_mutex);
-        alloc_info_map.erase( address);
-        // END PROTECTION of the alloc_info_map.
-        pthread_mutex_unlock(&mm_mutex);
-
-        /* Verify that it's OK to free the memory at the given address.
-           It's OK if an allocation record exists for this address and the
-           MemoryManager allocated it.
-         */
-        if ( alloc_info->stcl == TRICK_LOCAL ) {
-            // The destructor that we just called MAY have deleted addresses
-            // that are already planned for deletion, say during reset_memory.
-            // So, keep a record of what we've recently deleted so we don't
-            // to warn that we can't find it, when reset_memory also tries to
-            // delete that same address. Same for TRICK_ALLOC_NEW block
-            deleted_addr_list.push_back(address);
-
-            if ( alloc_info->alloc_type == TRICK_ALLOC_MALLOC ) {
-                // This will call a destructor ONLY if alloc_info->type is TRICK_STRUCTURED.
-                // Otherwise it does nothing.
-                io_src_destruct_class( alloc_info );
-
-                free( address);
-            } else if ( alloc_info->alloc_type == TRICK_ALLOC_NEW ) {
-                io_src_delete_class( alloc_info );
-            }
-        }
-
-        if (debug_level) {
-            std::cout << "Deleted allocation at address " << alloc_info->start << "." << std::endl;
-            std::cout.flush();
-        }
-
-        if (alloc_info->name ) {
-            pthread_mutex_lock(&mm_mutex);
-            variable_map.erase( alloc_info->name);
-            pthread_mutex_unlock(&mm_mutex);
-            free(alloc_info->name);
-        }
-
-        if ( alloc_info->user_type_name ) {
-            free(alloc_info->user_type_name);
-        }
-
-        // Delete the alloc_info record.
-        free(alloc_info);
-
-    } else {
-
+    auto allocation = registry->detach(address);
+    if (allocation)
+    {
+        release_allocation(allocation.get());
+    }
+    else
+    {
         // The allocation (address) we're tring to delete may have just been
 	// deleted by a user's destructor (using delete_var). Check the deleted_addr_list
 	// to see if the allocation was just deleted. If it was, then there's no
@@ -108,28 +59,42 @@ int Trick::MemoryManager::delete_var(void* address ) {
     return 0;
 }
 
-// MEMBER FUNCTION
-int Trick::MemoryManager::delete_var( std::string name) {
-
-    VARIABLE_MAP::iterator pos;
-    ALLOC_INFO *alloc_info;
-
-    pthread_mutex_lock(&mm_mutex);
-    pos = variable_map.find( name);
-
-    if (pos != variable_map.end()) {
-        alloc_info = pos->second;
-
-        pthread_mutex_unlock(&mm_mutex);
-        return( delete_var( alloc_info->start));
-    } else {
-        std::stringstream message;
-        message << "Cannot delete variable \"" << name
-                << "\" because it doesn't exist." ;
-        emitError(message.str());
+// Both indexes must be detached before invoking a potentially reentrant destructor.
+void Trick::MemoryManager::release_allocation(ALLOC_INFO* allocation)
+{
+    if (allocation->stcl == TRICK_LOCAL)
+    {
+        auto* base = static_cast<char*>(allocation->start) - allocation->sentinel_bytes;
+        if (resetting_memory)
+        {
+            deleted_addr_list.push_back(base);
+        }
+        if (allocation->alloc_type == TRICK_ALLOC_MALLOC)
+        {
+            io_src_destruct_class(allocation);
+            free(base);
+        }
+        else if (allocation->alloc_type == TRICK_ALLOC_NEW)
+        {
+            io_src_delete_class(allocation);
+        }
     }
-    pthread_mutex_unlock(&mm_mutex);
-    return 1;
+    if (debug_level)
+    {
+        std::cout << "Deleted allocation at address " << allocation->start << "." << std::endl;
+    }
+}
+
+int Trick::MemoryManager::delete_var(std::string name)
+{
+    auto allocation = registry->detach(name);
+    if (!allocation)
+    {
+        emitError("Cannot delete variable \"" + name + "\" because it doesn't exist.");
+        return 1;
+    }
+    release_allocation(allocation.get());
+    return 0;
 }
 
 // MEMBER FUNCTION

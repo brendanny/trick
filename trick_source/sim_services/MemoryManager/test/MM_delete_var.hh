@@ -1,6 +1,8 @@
 /*
 PURPOSE: (Testing)
 */
+#include "trick/mm_macros.hh"
+
 #include <stddef.h>
 
 class CountMe {
@@ -11,3 +13,13 @@ public:
     ~CountMe() { count --; }
 } ;
 
+class TrackedElement
+{
+        TRICK_MM_INTERFACE(TrackedElement, TrackedElement)
+    public:
+        TrackedElement()
+            : value(17)
+        {
+        }
+        int value;
+};

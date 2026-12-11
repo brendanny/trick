@@ -6,30 +6,33 @@
 #ifndef MEMORYMANAGEMENT_HH
 #define MEMORYMANAGEMENT_HH
 
-#include <map>
-#include <string>
-#include <vector>
-#include <list>
-#include <set>
-#include <iostream>
-#include <stdexcept>
-#include <pthread.h>
-#include <functional>
-
+#include "trick/CheckPointAgent.hh"
 #include "trick/attributes.h"
-#include "trick/reference.h"
-#include "trick/parameter_types.h"
 #include "trick/io_alloc.h"
 #include "trick/mm_error.h"
+#include "trick/parameter_types.h"
+#include "trick/reference.h"
 #include "trick/var.h"
 
-#include "trick/CheckPointAgent.hh"
+#include <cstdint>
+#include <functional>
+#include <iostream>
+#include <list>
+#include <map>
+#include <memory>
+#include <pthread.h>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <vector>
 
 // forward declare the units converter types used by ref_assignment
 union cv_converter ;
 struct ut_system ;
 
 namespace Trick {
+
+    class StateRegistry;
 
     typedef std::map<void*, ALLOC_INFO*, std::greater<void*> > ALLOC_INFO_MAP;
     typedef std::map<void*, ALLOC_INFO*, std::greater<void*> >::const_iterator ALLOC_INFO_MAP_ITER ;
@@ -728,11 +731,16 @@ namespace Trick {
              */
             size_t io_src_sizeof_user_type(const char* user_type_name);
 
-            ALLOC_INFO_MAP_ITER alloc_info_map_begin() { return alloc_info_map.begin() ; } ;
-            ALLOC_INFO_MAP_ITER alloc_info_map_end() { return alloc_info_map.end() ; } ;
+            // Legacy views require the caller to exclude changes to the registry during iteration.
+            ALLOC_INFO_MAP_ITER alloc_info_map_begin();
+            ALLOC_INFO_MAP_ITER alloc_info_map_end();
+            VARIABLE_MAP_ITER variable_map_begin();
+            VARIABLE_MAP_ITER variable_map_end();
 
-            VARIABLE_MAP_ITER variable_map_begin() { return variable_map.begin() ; } ;
-            VARIABLE_MAP_ITER variable_map_end() { return variable_map.end() ; } ;
+#ifndef SWIG
+            /** Run-local identity of a named binding, or zero when absent. A generation does not pin storage. */
+            std::uint64_t root_generation(const std::string& name) const;
+#endif
 
             int debug_level; /**< -- Debug level */
             static void emitMessage( std::string s);
@@ -747,6 +755,7 @@ namespace Trick {
 
 
         private:
+            friend class StateAccess;
 
             static int instance_count;          /**< -- Number of instances of MemoryManager. Not allowed to exceed 1.*/
             const char* local_anon_var_prefix;  /**< -- Temporary-variable-name prefix. */
@@ -767,13 +776,11 @@ namespace Trick {
                                                 1 = success, 2 = failed. */
             pthread_mutex_t checkpoint_write_mutex; /**< ** Serializes forking a writer and collecting its result. */
 
-            ALLOC_INFO_MAP  alloc_info_map;  /**< ** Map of <address, ALLOC_INFO*> key-value pairs for each of the managed allocations. */
-            VARIABLE_MAP    variable_map;    /**< ** Map of <name, ALLOC_INFO*> key-value pairs for each named-allocations. */
-            ENUMERATION_MAP enumeration_map; /**< ** Enumeration map. */
-            pthread_mutex_t mm_mutex;        /**< ** Mutex to control access to memory manager maps */
+            std::unique_ptr<StateRegistry> registry; /**< ** Kernel-owned allocation records and indexes. */
+            ENUMERATION_MAP enumeration_map;         /**< ** Enumeration map. */
 
-            int alloc_info_map_counter ;     /**< ** counter to assign unique ids to allocations as they are added to map */
-            int extern_alloc_info_map_counter ; /**< ** counter to assign unique ids to allocations as they are added to map */
+            void release_allocation(ALLOC_INFO* allocation);
+            void* resize_array_locked(void* address, int rank, int* dims);
 
             std::vector<ALLOC_INFO*> dependencies; /**< ** list of allocations used in a checkpoint. */
             std::vector<ALLOC_INFO*> stl_dependencies; /**< ** list of allocations known to be STL checkpoint allocations */
@@ -927,9 +934,7 @@ namespace Trick {
              Clear the variable at the given address. That is, set the value(s) of the variable
              at the given address to 0, 0.0, NULL, false or "", as appropriate for the type.
              The difference between this function and clear_var(void* address) is that this
-             doesn't contain calls to lock and unlock mm_mutex (which protects the alloc_info_map,
-             and variable_map). This is meant to only be called from within other "critical-section"
-             code that is surrounded by mutex lock and unlock.
+             requires the caller to hold the registry lock.
              */
             void clear_var_critical_section(void* address);
 

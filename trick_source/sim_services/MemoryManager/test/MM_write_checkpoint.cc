@@ -1,3 +1,4 @@
+#include "../StateRegistry.hh"
 
 #include "gtest/gtest.h"
 #define private public
@@ -1633,7 +1634,7 @@ TEST_F(MM_write_checkpoint, write_state_from_forked_checkpoint_with_sigchld_trap
 }
 
 // ================================================================================
-// Another thread holds mm_mutex when the checkpoint is forked. The child must not
+// Another thread holds the registry lock when the checkpoint is forked. The child must not
 // inherit it locked, otherwise its write_checkpoint() would deadlock.
 // If this thread is delayed past the holder's 200 ms, the fork happens after the release
 // and the test passes without exercising the race. That can only cause a false pass, never
@@ -1647,10 +1648,9 @@ TEST_F(MM_write_checkpoint, forked_checkpoint_while_mm_mutex_held_by_other_threa
     std::thread holder(
         [&]()
         {
-            pthread_mutex_lock(&memmgr->mm_mutex);
+            auto guard = memmgr->registry->lock();
             holding = true;
             usleep(200000);
-            pthread_mutex_unlock(&memmgr->mm_mutex);
         });
     while (!holding)
     {

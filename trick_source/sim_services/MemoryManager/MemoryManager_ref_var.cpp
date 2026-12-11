@@ -1,19 +1,21 @@
-#include <string.h>
-#include <stdio.h>
 #include "trick/MemoryManager.hh"
+
+#include "StateRegistry.hh"
+
 #include "trick/value.h"
 #include "trick/vval.h"
 
+#include <stdio.h>
+#include <string.h>
+
 int Trick::MemoryManager::ref_var( REF2* R,
                                    char* name) {
+    ALLOC_INFO* alloc_info;
 
-    ALLOC_INFO *alloc_info;
-    VARIABLE_MAP::iterator pos;
-
-    pthread_mutex_lock(&mm_mutex);
-    pos = variable_map.find( name);
-    if (pos != variable_map.end()) {
-        alloc_info = pos->second;
+    auto guard = registry->lock();
+    alloc_info = registry->named(name);
+    if (alloc_info)
+    {
         R->attr = make_reference_attr( alloc_info);
         R->ref_attr = R->attr;
         R->address = alloc_info->start;
@@ -27,12 +29,7 @@ int Trick::MemoryManager::ref_var( REF2* R,
             DLL_AddTail(address_node , R->address_path) ;
         }
 
-        pthread_mutex_unlock(&mm_mutex);
         return (MM_OK);
-    } else {
-        // ERROR.
     }
-    pthread_mutex_unlock(&mm_mutex);
-
     return (MM_UNDEFINED_REFERENCE);
 }

@@ -1,4 +1,7 @@
 #include "trick/MemoryManager.hh"
+
+#include "StateRegistry.hh"
+
 #include "trick/attributes.h"
 
 // MEMBER FUNCTION
@@ -77,21 +80,21 @@ void Trick::MemoryManager::get_alloc_deps_in_allocation(ALLOC_INFO* alloc_info )
 }
 
 // MEMBER FUNCTION
-void Trick::MemoryManager::get_alloc_deps_in_allocation( const char* var_name ) {
-
-    VARIABLE_MAP::iterator pos;
+void Trick::MemoryManager::get_alloc_deps_in_allocation(const char* var_name)
+{
     ALLOC_INFO *alloc_info;
 
     if (debug_level > 1) {
           std::cout << "DEBUG: Entered function:" <<  __FUNCTION__ << std::endl;
     }
 
-    pos = variable_map.find( var_name);
-
-    if (pos != variable_map.end()) {
-        alloc_info = pos->second;
+    alloc_info = registry->named(var_name);
+    if (alloc_info)
+    {
         get_alloc_deps_in_allocation( alloc_info );
-    } else {
+    }
+    else
+    {
         std::cerr << "ERROR: get_alloc_deps_in_allocation(\""<< var_name
                   <<"\") failed because the given name is'nt known by the MemoryManager."
                   << std::endl;
@@ -99,7 +102,6 @@ void Trick::MemoryManager::get_alloc_deps_in_allocation( const char* var_name ) 
         report_checkpoint_write_error();
     }
 }
-
 
 // MEMBER FUNCTION
 void Trick::MemoryManager::get_alloc_deps_in_class( char* address, ATTRIBUTES* attr) {

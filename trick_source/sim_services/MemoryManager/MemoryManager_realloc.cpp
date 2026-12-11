@@ -1,7 +1,10 @@
 #include "trick/MemoryManager.hh"
+
+#include "StateRegistry.hh"
+
 #include <dlfcn.h>
-#include <stdlib.h>
 #include <sstream>
+#include <stdlib.h>
 #include <string.h>
 
 // PRIVATE MEMBER FUNCTION
@@ -51,9 +54,15 @@ void Trick::MemoryManager::array_copy( void *s_base,
 
 
 // PUBLIC MEMBER FUNCTION
-void* Trick::MemoryManager::resize_array( void *address, int n_cdims, int *cdims) {
+void* Trick::MemoryManager::resize_array(void* address, int n_cdims, int* cdims)
+{
+    auto guard = registry->lock();
+    return resize_array_locked(address, n_cdims, cdims);
+}
 
-    ALLOC_INFO *alloc_info;
+// Keep lookup, copy and reindex in the same critical section for both overloads.
+void* Trick::MemoryManager::resize_array_locked(void* address, int n_cdims, int* cdims)
+{
     int ii;
     int pre_n_cdims;
     int new_n_elems;
@@ -61,12 +70,10 @@ void* Trick::MemoryManager::resize_array( void *address, int n_cdims, int *cdims
     void *new_address;
 
     /** @li Find the ALLOC_INFO record for the object at the given address.*/
-    pthread_mutex_lock(&mm_mutex);
-    alloc_info = get_alloc_info_at( address);
+    auto* alloc_info = registry->at(address);
 
     if (alloc_info == NULL) {
-        emitError("Address passed to resize_array is NULL.") ;
-        pthread_mutex_unlock(&mm_mutex);
+        emitError("Address passed to resize_array is NULL.");
         return ( (void*)NULL);
     }
 
@@ -74,15 +81,20 @@ void* Trick::MemoryManager::resize_array( void *address, int n_cdims, int *cdims
         std::stringstream message;
         message << "Cannot resize the array at [" << address << "] because it's EXTERN.";
         emitError(message.str());
-        pthread_mutex_unlock(&mm_mutex);
         return ( (void*)NULL);
+    }
+
+    // The legacy copy path cannot reproduce the compiler's array cookie.
+    if (alloc_info->sentinel_bytes)
+    {
+        emitError("resize_array does not support an operator new[] allocation with a sentinel.");
+        return nullptr;
     }
 
     if (alloc_info->type == TRICK_STRING) {
         std::stringstream message;
         message << "resize_array doesn't support STL strings.";
         emitError(message.str());
-        pthread_mutex_unlock(&mm_mutex);
         return ( (void*)NULL);
     }
 
@@ -94,7 +106,6 @@ void* Trick::MemoryManager::resize_array( void *address, int n_cdims, int *cdims
        }
     }
     n_stars = alloc_info->num_index - pre_n_cdims;
-    pthread_mutex_unlock(&mm_mutex);
 
     /** @li Verify that the number of constrained dimensions in the existing allocation
         are the same as those in the proposed re-allocation.*/
@@ -126,7 +137,6 @@ void* Trick::MemoryManager::resize_array( void *address, int n_cdims, int *cdims
     }
 
     /** @li Allocate new memory. */
-    pthread_mutex_lock(&mm_mutex);
     if ( (alloc_info->type == TRICK_STRUCTURED) &&
          (alloc_info->language == Language_CPP) &&
          (alloc_info->num_index == n_cdims) ) {
@@ -135,19 +145,17 @@ void* Trick::MemoryManager::resize_array( void *address, int n_cdims, int *cdims
             std::stringstream message;
             message << "io_src_allocate_class(" << alloc_info->user_type_name << "," << new_n_elems << ") failed to allocate any memory.";
             emitError(message.str());
-            pthread_mutex_unlock(&mm_mutex);
             return ((void*)NULL);
         }
     } else if ((alloc_info->type == TRICK_STRING) && (n_stars == 0 ) ) {
         new_address = new (std::nothrow) std::string[new_n_elems];
-        if (new_address == NULL) {
-            pthread_mutex_unlock(&mm_mutex);
+        if (new_address == NULL)
+        {
             return ((void*)NULL);
         }
     } else {
         if ( (new_address = calloc( (size_t)new_n_elems, (size_t)alloc_info->size ) ) == NULL) {
-            emitError("Out of memory.") ;
-            pthread_mutex_unlock(&mm_mutex);
+            emitError("Out of memory.");
             return ((void*)NULL);
         }
     }
@@ -160,24 +168,13 @@ void* Trick::MemoryManager::resize_array( void *address, int n_cdims, int *cdims
                 alloc_info->size,
                 n_cdims);
 
-    /** @li Delete the previous memory allocation. */
-    free( address);
-
-    // Remove the old <address, ALLOC_INFO*> key-value pair from the alloc_info_map.
-    alloc_info_map.erase( address);
-
-    /** @li Update the ALLOC_INFO record with new start and end addresses, with
-            new extents and with the new number of elements.*/
-    alloc_info->start = new_address;
-    alloc_info->end   = ( (char*)alloc_info->start) + (new_n_elems * alloc_info->size) - 1;
-    for (ii=0 ; ii < n_cdims ; ii++) {
-        alloc_info->index[ii] = cdims[ii];
+    if (!registry->relocate_locked(*alloc_info, new_address, new_n_elems, n_cdims, cdims))
+    {
+        free(new_address);
+        emitError("Could not reindex resized allocation.");
+        return nullptr;
     }
-    alloc_info->num = new_n_elems;
-
-    /** @li Insert the new <address, ALLOC_INFO> key-value pair into the alloc_info_map.*/
-    alloc_info_map[alloc_info->start] = alloc_info;
-    pthread_mutex_unlock(&mm_mutex);
+    free(address);
 
     /** @li If debug is enabled, show what happened.*/
     if (debug_level) {
@@ -193,7 +190,6 @@ void* Trick::MemoryManager::resize_array( void *address, int n_cdims, int *cdims
     return (new_address);
 }
 
-
 // PUBLIC MEMBER FUNCTION
 void* Trick::MemoryManager::resize_array( void* address, int num) {
     int dimension = num;
@@ -204,23 +200,17 @@ void* Trick::MemoryManager::resize_array( void* address, int num) {
 
 // PUBLIC MEMBER FUNCTION
 void* Trick::MemoryManager::resize_array( const char* name, int n_cdims, int *cdims) {
-
-    VARIABLE_MAP::iterator pos;
-    ALLOC_INFO *alloc_info;
-
-    pthread_mutex_lock(&mm_mutex);
-    pos = variable_map.find( name);
-
-    if (pos != variable_map.end()) {
-        alloc_info = pos->second;
-        pthread_mutex_unlock(&mm_mutex);
-        return( resize_array( alloc_info->start, n_cdims, cdims));
-    } else {
+    auto guard = registry->lock();
+    if (auto* alloc_info = registry->named(name))
+    {
+        return resize_array_locked(alloc_info->start, n_cdims, cdims);
+    }
+    else
+    {
         std::stringstream message;
         message << "Cannot resize variable \"" << name << "\" because it doesn't exist.";
         emitError(message.str());
     }
-    pthread_mutex_unlock(&mm_mutex);
     return NULL ;
 }
 

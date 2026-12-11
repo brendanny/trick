@@ -1,7 +1,10 @@
+#include "trick/MemoryManager.hh"
+
+#include "StateRegistry.hh"
+
 #include <fstream>
 #include <sstream>
 #include <string.h>
-#include "trick/MemoryManager.hh"
 
 // GreenHills stuff
 #if ( __ghs )
@@ -130,30 +133,29 @@ void Trick::MemoryManager::write_var(std::ostream& out_s, ALLOC_INFO* alloc_info
 }
 
 // MEMBER FUNCTION
-void Trick::MemoryManager::write_var( std::ostream& out_s, const char* var_name ) {
-
-    VARIABLE_MAP::iterator pos;
+void Trick::MemoryManager::write_var(std::ostream& out_s, const char* var_name)
+{
     ALLOC_INFO *alloc_info;
 
-    pthread_mutex_lock(&mm_mutex);
-    pos = variable_map.find( var_name);
-
-    if (pos != variable_map.end()) {
-        alloc_info = pos->second;
+    auto guard = registry->lock();
+    alloc_info = registry->named(var_name);
+    if (alloc_info)
+    {
         write_var( out_s, alloc_info );
-    } else {
+    }
+    else
+    {
         std::stringstream message;
         message << "write_var(\"" << var_name << "\") failed. No such variable is being managed.";
         emitError(message.str());
     }
-    pthread_mutex_unlock(&mm_mutex);
 }
 
 // MEMBER FUNCTION
 void Trick::MemoryManager::write_var( std::ostream& out_s, void* address) {
 
     ALLOC_INFO *alloc_info;
-    pthread_mutex_lock(&mm_mutex);
+    auto guard = registry->lock();
     alloc_info = get_alloc_info_of( address);
 
     if (alloc_info != NULL) {
@@ -163,5 +165,4 @@ void Trick::MemoryManager::write_var( std::ostream& out_s, void* address) {
         message << "write_var(" << address << ") failed. No such variable is being managed.";
         emitError(message.str());
     }
-    pthread_mutex_unlock(&mm_mutex);
 }

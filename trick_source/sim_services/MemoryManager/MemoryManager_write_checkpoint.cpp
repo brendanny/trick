@@ -1,5 +1,7 @@
 #include "trick/MemoryManager.hh"
 
+#include "StateRegistry.hh"
+
 #include <algorithm> // std::sort()
 #include <errno.h>
 #include <fstream>
@@ -46,8 +48,7 @@ struct CheckpointWriteScope
 
 // MEMBER FUNCTION
 void Trick::MemoryManager::execute_checkpoint( std::ostream& out_s ) {
-
-    ALLOC_INFO_MAP::iterator pos;
+    std::vector<ALLOC_INFO*> temporary_names;
     ALLOC_INFO* alloc_info;
     char name[256];
     int local_anon_var_number;
@@ -78,6 +79,7 @@ void Trick::MemoryManager::execute_checkpoint( std::ostream& out_s ) {
                 continue;
             }
 
+            temporary_names.push_back(alloc_info);
             if ( alloc_info->stcl == TRICK_LOCAL) {
                 snprintf( name, sizeof(name), "%s%d", local_anon_var_prefix, local_anon_var_number++);
                 alloc_info->name = strdup( name);
@@ -128,17 +130,12 @@ void Trick::MemoryManager::execute_checkpoint( std::ostream& out_s ) {
         }
     }
 
-    // Free all of the temporary names that were created for the checkpoint.
-
-    for (int ii = 0 ; ii < n_depends ; ii ++) {
-        alloc_info = dependencies[ii];
-        // If the temporary-variable prefix occurs at the beginning of the name ...
-        if ((alloc_info->name != NULL) &&
-            (( strstr( alloc_info->name, local_anon_var_prefix ) == alloc_info->name ) ||
-             ( strstr( alloc_info->name, extern_anon_var_prefix) == alloc_info->name ))) {
-                free( alloc_info->name);
-                alloc_info->name = NULL;
-        }
+    // Only discard names generated above. A registered name sharing the prefix
+    // must remain in sync with the registry's name index.
+    for (auto* allocation : temporary_names)
+    {
+        free(allocation->name);
+        allocation->name = nullptr;
     }
 
     // Delete the variables created by STLs. Remove memory in reverse order.
@@ -191,14 +188,14 @@ int Trick::MemoryManager::fork_checkpoint_writer()
     wait_for_checkpoint_write_locked();
     reset_forked_checkpoint_result();
 
-    // The child's code locks mm_mutex. Holding it across fork() makes sure no other thread
+    // The child's code locks the registry. Holding it across fork() makes sure no other thread
     // owns it at that moment, so the child's copy can be unlocked and its maps are consistent.
     // Flush buffered output first, otherwise the child inherits a copy and prints it again.
     std::cout.flush();
     fflush(nullptr);
-    pthread_mutex_lock(&mm_mutex);
+    auto guard = registry->lock();
     pid_t pid = fork();
-    pthread_mutex_unlock(&mm_mutex);
+    guard.unlock();
 
     if (pid > 0)
     {
@@ -339,21 +336,22 @@ static bool alloc_info_id_compare(ALLOC_INFO * lhs, ALLOC_INFO * rhs) { return (
 void Trick::MemoryManager::write_checkpoint( std::ostream& out_s) {
     CheckpointWriteScope write_scope;
 
-    ALLOC_INFO_MAP::iterator pos;
+    ALLOC_INFO_MAP_ITER pos;
     ALLOC_INFO* alloc_info;
     begin_checkpoint_write();
     dependencies.clear();
     stl_dependencies.clear();
 
-    pthread_mutex_lock(&mm_mutex);
-    for ( pos=alloc_info_map.begin() ; pos!=alloc_info_map.end() ; pos++ ) {
+    auto guard = registry->lock();
+    for (pos = registry->addresses().begin(); pos != registry->addresses().end(); pos++)
+    {
         alloc_info = pos->second;
         dependencies.push_back(alloc_info);
     }
 
     // Sort the dependencies by ALLOC_INFO.id.
     std::sort( dependencies.begin() , dependencies.end() , alloc_info_id_compare) ;
-    pthread_mutex_unlock(&mm_mutex);
+    guard.unlock();
 
     execute_checkpoint( out_s );
 
@@ -384,9 +382,9 @@ void Trick::MemoryManager::write_checkpoint( std::ostream& out_s, const char* va
     dependencies.clear();
     stl_dependencies.clear();
 
-    pthread_mutex_lock(&mm_mutex);
+    auto guard = registry->lock();
     get_alloc_deps_in_allocation( var_name);
-    pthread_mutex_unlock(&mm_mutex);
+    guard.unlock();
 
     execute_checkpoint( out_s );
 }
@@ -422,9 +420,8 @@ void Trick::MemoryManager::write_checkpoint( std::ostream& out_s, std::vector<co
     n_names = var_name_list.size();
     for (int ii=0; ii< n_names; ii++) {
         var_name = var_name_list[ii];
-        pthread_mutex_lock(&mm_mutex);
+        auto guard = registry->lock();
         get_alloc_deps_in_allocation(var_name);
-        pthread_mutex_unlock(&mm_mutex);
     }
 
     execute_checkpoint( out_s );

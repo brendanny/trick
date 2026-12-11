@@ -18,7 +18,6 @@ void* Trick::MemoryManager::add_var( TRICK_TYPE   type,
     int n_stars;
     int n_cdims;
     int cdims[TRICK_MAX_INDEX];
-    VARIABLE_MAP::iterator variable_pos;
     std::string class_name_string;
     void* address;
 
@@ -28,18 +27,6 @@ void* Trick::MemoryManager::add_var( TRICK_TYPE   type,
     if (class_name) {
         class_name_string = class_name;
     }
-
-    /** @li Determine whether the name of the given variable declaration is already in use. */
-    pthread_mutex_lock(&mm_mutex);
-    variable_pos = variable_map.find( var_declare->name);
-    if (variable_pos != variable_map.end()) {
-        std::stringstream ss;
-        ss << "Variable \""<<  var_declare->name << "\" is already declared.\n";
-        emitError(ss.str());
-        pthread_mutex_unlock(&mm_mutex);
-        return ((void*)NULL);
-    }
-    pthread_mutex_unlock(&mm_mutex);
 
     /** @li From VAR_DECLARE, extract: 1) unconstrained dimensions
         (i.e., n_stars) and 2) constrain dimensions (i.e., ndims, dims[]). */
