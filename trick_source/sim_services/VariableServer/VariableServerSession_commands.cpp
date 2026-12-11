@@ -1,21 +1,21 @@
+#include "trick/LegacyStateAccess.hh"
+#include "trick/TrickConstant.hh"
+#include "trick/UdUnits.hh"
+#include "trick/VariableServerSession.hh"
+#include "trick/command_line_protos.h"
+#include "trick/exec_proto.h"
+#include "trick/map_trick_units_to_udunits.hh"
+#include "trick/memorymanager_c_intf.h"
+#include "trick/message_proto.h"
+#include "trick/message_type.h"
+#include "trick/sie_c_intf.h"
+#include "trick/variable_server_message_types.h"
 
-#include <string.h>
 #include <iostream>
 #include <sstream>
 #include <stdlib.h>
+#include <string.h>
 #include <udunits2.h>
-#include "trick/VariableServerSession.hh"
-#include "trick/variable_server_message_types.h"
-#include "trick/memorymanager_c_intf.h"
-#include "trick/exec_proto.h"
-#include "trick/command_line_protos.h"
-#include "trick/message_proto.h"
-#include "trick/message_type.h"
-#include "trick/TrickConstant.hh"
-#include "trick/sie_c_intf.h"
-#include "trick/UdUnits.hh"
-#include "trick/map_trick_units_to_udunits.hh"
-
 
 int Trick::VariableServerSession::var_add(std::string in_name) {
     VariableReference * new_var;
@@ -174,21 +174,16 @@ int Trick::VariableServerSession::var_get_stl_size(std::string in_name)
 
 int Trick::VariableServerSession::var_exists(std::string in_name) {
     char buf1[5] ;
-    bool error = false ;
+    const bool exists = Trick::LegacyStateAccess::exists(in_name.c_str());
 
-    unsigned int msg_type ;
-    REF2* var_ref = ref_attributes(in_name.c_str());
-
-    if ( var_ref == (REF2*)NULL ) {
-        error = true;
-    }
+    unsigned int msg_type;
 
     if (_binary_data) {
         /* send binary 1 or 0 */
         msg_type = VS_VAR_EXISTS ;
         memcpy(buf1, &msg_type , sizeof(msg_type)) ;
 
-        buf1[4] = (error==false);
+        buf1[4] = exists;
 
         if (_debug >= 2) {
             message_publish(MSG_DEBUG, "%p tag=<%s> var_server sending 1 binary byte\n", _connection, _connection->getClientTag().c_str());
@@ -197,7 +192,7 @@ int Trick::VariableServerSession::var_exists(std::string in_name) {
         _connection->write(buf1, 5);
     } else {
         /* send ascii "1" or "0" */
-        snprintf(buf1, sizeof(buf1), "%d\t%d\n", VS_VAR_EXISTS, (error == false));
+        snprintf(buf1, sizeof(buf1), "%d\t%d\n", VS_VAR_EXISTS, exists);
         if (_debug >= 2) {
             message_publish(MSG_DEBUG, "%p tag=<%s> var_server sending:\n%s\n", _connection, _connection->getClientTag().c_str(), buf1) ;
         }

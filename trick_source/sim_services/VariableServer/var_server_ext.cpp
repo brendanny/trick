@@ -1,13 +1,13 @@
+#include "trick/VariableServer.hh"
+
+#include "trick/LegacyStateAccess.hh"
+#include "trick/exec_proto.h"
+#include "trick/map_trick_units_to_udunits.hh"
+#include "trick/message_proto.h"
+#include "trick/message_type.h"
 
 #include <iostream>
 #include <string.h>
-
-#include "trick/VariableServer.hh"
-#include "trick/exec_proto.h"
-#include "trick/message_proto.h"
-#include "trick/message_type.h"
-#include "trick/memorymanager_c_intf.h"
-#include "trick/map_trick_units_to_udunits.hh"
 
 extern Trick::VariableServer * the_vs ;
 
@@ -535,37 +535,23 @@ void var_set_value< void * > ( V_DATA & v_data , void * value ) {
     v_data.type = TRICK_VOID_PTR ;
 }
 
-template<class T>
-int var_set_base( const char  * var , T value , const char * units ) {
-    REF2 *ref = ref_attributes(var) ;
-    if ( ref != NULL ) {
-        if (ref->attr->io & TRICK_VAR_INPUT) {
-            V_TREE v_tree ;
-            V_DATA v_data ;
-            v_tree.v_data = &v_data ;
-            var_set_value( v_data , value) ;
-            if ( units != NULL ) {
-                ref->units = strdup(map_trick_units_to_udunits(units).c_str()) ;
-            } else {
-                ref->units = NULL ;
-            }
-            ref_assignment(ref , &v_tree) ;
-
-            // Free allocated memory within a REF2 structure. Does not free the REF2 itself
-            ref_free(ref) ;
-
-            // Free the REF2 structure itself
-            free(ref) ;
-            ref = NULL;
-        } else {
-            message_publish(MSG_WARNING,"Cannot assign to %s because io_spec does not allow input\n", var) ;
-            return 1;
-        }
-    } else {
-        message_publish(MSG_WARNING,"reference attributes not found for variable %s in call to var_set\n", var) ;
-        return 2;
+template <class T> int var_set_base(const char* var, T value, const char* units)
+{
+    using Trick::LegacyStateAccess::Status;
+    V_DATA data {};
+    var_set_value(data, value);
+    const auto mapped = units ? map_trick_units_to_udunits(units) : std::string {};
+    const auto status = Trick::LegacyStateAccess::assign(var, data, units ? mapped.c_str() : nullptr);
+    if (status == Status::input_denied)
+    {
+        message_publish(MSG_WARNING, "Cannot assign to %s because io_spec does not allow input\n", var);
     }
-    return 0 ;
+    else if (status == Status::not_found)
+    {
+        message_publish(MSG_WARNING, "reference attributes not found for variable %s in call to var_set\n",
+                        var ? var : "(null)");
+    }
+    return static_cast<int>(status);
 }
 
 int var_set( const char  * var , double value , const char * units ) {
