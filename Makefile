@@ -137,6 +137,7 @@ SIM_SERV_DIRS = \
 	${TRICK_HOME}/trick_source/sim_services/Sie \
 	${TRICK_HOME}/trick_source/sim_services/SimObject \
 	${TRICK_HOME}/trick_source/sim_services/SimTime \
+	${TRICK_HOME}/trick_source/sim_services/StateService \
 	${TRICK_HOME}/trick_source/sim_services/ThreadBase \
 	${TRICK_HOME}/trick_source/sim_services/Timer \
 	${TRICK_HOME}/trick_source/sim_services/UdUnits \

@@ -59,8 +59,8 @@ clean :
 	rm -f $(TESTS) *.o *.gcda *.gcno *.info
 	rm -rf lcov_html
 
-Executive_test.o : Executive_test.cpp
+Executive_test.o StateServiceJobs_test.o : %.o : %.cpp
 	$(TRICK_CXX) $(TRICK_CPPFLAGS) -c $<
 
-Executive_test : Executive_test.o
+Executive_test : Executive_test.o StateServiceJobs_test.o
 	$(TRICK_CXX) $(TRICK_SYSTEM_LDFLAGS) -o $@ $^ $(OTHER_OBJECTS) $(TRICK_LIBS) $(TRICK_EXEC_LINK_LIBS)

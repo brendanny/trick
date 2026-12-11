@@ -7,6 +7,7 @@ a replacement SimObject will create an uncompilable sim.
 #define TRICK_NO_EXECUTIVE
 #define TRICK_NO_MONTE_CARLO
 #define TRICK_NO_MEMORY_MANAGER
+#define TRICK_NO_STATE_SERVICE
 #define TRICK_NO_CHECKPOINT_RESTART
 #define TRICK_NO_SIE
 #define TRICK_NO_COMMANDLINEARGUMENTS
@@ -54,6 +55,7 @@ a replacement SimObject will create an uncompilable sim.
 ##include "trick/MessageTCDevice.hh"
 ##include "trick/PlaybackFile.hh"
 ##include "trick/MemoryManager.hh"
+##include "trick/StateService.hh"
 ##include "trick/memorymanager_c_intf.h"
 ##include "trick/RealtimeSync.hh"
 ##include "trick/GetTimeOfDayClock.hh"
@@ -190,9 +192,10 @@ MonteCarloSimObject trick_mc ;
 #ifndef TRICK_NO_MEMORY_MANAGER
 %header{
 ##ifdef SWIG
-// Python can call the manager but cannot replace a run's registry.
+// Python can call these objects but cannot replace a run's registry or queue.
 %immutable trick_mm;
 %immutable MemoryManagerSimObject::mm;
+%immutable MemoryManagerSimObject::state;
 ##endif
 %}
 
@@ -202,8 +205,19 @@ class MemoryManagerSimObject : public Trick::SimObject {
     public:
         Trick::MemoryManager mm ;
 
-        MemoryManagerSimObject() {
+#ifndef TRICK_NO_STATE_SERVICE
+        Trick::StateService state ; /**< trick_io(**) trick_chkpnt_io(**) */
+
+        MemoryManagerSimObject() : state(mm) {
+            {TRK} P65533 ("initialization") state.initialization() ;
+            // Phase 0 loads checkpoints. Old bindings must fail before any access.
+            {TRK} P1 ("end_of_frame") state.end_of_frame() ;
+            {TRK} P1 ("freeze") state.freeze() ;
+            {TRK} P1 ("shutdown") state.shutdown() ;
         }
+#else
+        MemoryManagerSimObject() {}
+#endif
 }
 MemoryManagerSimObject trick_mm ;
 #endif

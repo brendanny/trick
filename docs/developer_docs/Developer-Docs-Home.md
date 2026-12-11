@@ -7,6 +7,7 @@
 Link documentation for Trick internals, processes, and plans here.
 
 - [Testing](Testing)
+- [Simulation state access](State-Access)
 - [How to make a new Trick release on GitHub](How-To-Make-A-Release)
 - [Tooling and Sanitizers](Tooling-and-Sanitizers)
 - [Python Environment](Python-Environment-Issues)

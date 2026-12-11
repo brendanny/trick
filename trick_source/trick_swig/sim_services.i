@@ -127,6 +127,7 @@
 #include "trick/Slave.hh"
 #include "trick/master_proto.h"
 #include "trick/MemoryManager.hh"
+#include "trick/StateService.hh"
 #include "trick/memorymanager_c_intf.h"
 #include "trick/CheckPointRestart.hh"
 #include "trick/CheckPointRestart_c_intf.hh"
